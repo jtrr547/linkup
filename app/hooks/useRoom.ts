@@ -1,11 +1,12 @@
 
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, useCallback } from 'react'
 import type { ClientMessage, RoomState, ServerMessage } from '~/types/Messages'
 
 import usePartySocket from 'partysocket/react'
 import type { UserMedia } from './useUserMedia'
 
 export type ChatMessage = {
+	id: string
 	from: string
 	message: string
 	timestamp: number
@@ -24,8 +25,11 @@ export default function useRoom({
 	})
 
 	const [chatMessages, setChatMessages] = useState<ChatMessage[]>([])
-
 	const userLeftFunctionRef = useRef(() => {})
+
+	const userLeft = useCallback(() => {
+		userLeftFunctionRef.current()
+	}, [])
 
 	useEffect(() => {
 		return () => userLeftFunctionRef.current()
@@ -39,34 +43,27 @@ export default function useRoom({
 
 			switch (message.type) {
 				case 'roomState':
-					// prevent updating state if nothing has changed
-					setRoomState((previous) => {
-						if (
-							JSON.stringify(message.state) === JSON.stringify(previous)
-						) {
-							return previous
-						}
-						return message.state
-					})
-					break
-
-				case 'error':
-					console.error('Received error message from WebSocket')
-					console.error(message.error)
+					setRoomState((previous) =>
+						JSON.stringify(message.state) === JSON.stringify(previous)
+							? previous
+							: message.state
+					)
 					break
 
 				case 'directMessage':
-					break
-
-				case 'roomChatMessage':
 					setChatMessages((previous) => [
 						...previous,
 						{
+							id: crypto.randomUUID(),
 							from: message.from,
 							message: message.message,
-							timestamp: message.timestamp,
+							timestamp: Date.now(),
 						},
 					])
+					break
+
+				case 'error':
+					console.error('Room error:', message.error)
 					break
 
 				case 'muteMic':
@@ -76,12 +73,10 @@ export default function useRoom({
 				case 'partyserver-pong':
 				case 'e2eeMlsMessage':
 				case 'userLeftNotification':
-					// do nothing
 					break
 
 				default:
 					message satisfies never
-					break
 			}
 		},
 	})
@@ -89,25 +84,55 @@ export default function useRoom({
 	userLeftFunctionRef.current = () =>
 		websocket.send(JSON.stringify({ type: 'userLeft' } satisfies ClientMessage))
 
+	const sendChatMessage = useCallback(
+		(message: string) => {
+			const trimmed = message.trim()
+			if (!trimmed) return
+
+			const recipients = roomState.users.filter(
+				(user) => user.id !== websocket.id && user.joined
+			)
+
+			setChatMessages((previous) => [
+				...previous,
+				{
+					id: crypto.randomUUID(),
+					from: 'You',
+					message: trimmed,
+					timestamp: Date.now(),
+				},
+			])
+
+			recipients.forEach((user) => {
+				websocket.send(
+					JSON.stringify({
+						type: 'directMessage',
+						to: user.id,
+						message: trimmed,
+					} satisfies ClientMessage)
+				)
+			})
+		},
+		[roomState.users, websocket]
+	)
+
 	useEffect(() => {
 		function onBeforeUnload() {
 			userLeftFunctionRef.current()
 		}
 
 		window.addEventListener('beforeunload', onBeforeUnload)
-
-		return () => {
-			window.removeEventListener('beforeunload', onBeforeUnload)
-		}
+		return () => window.removeEventListener('beforeunload', onBeforeUnload)
 	}, [websocket])
 
-	// setup a heartbeat
 	useEffect(() => {
 		const interval = setInterval(() => {
-			websocket.send(
-				JSON.stringify({ type: 'heartbeat' } satisfies ClientMessage)
-			)
-		}, 5_000)
+			if (websocket.readyState === WebSocket.OPEN) {
+				websocket.send(
+					JSON.stringify({ type: 'heartbeat' } satisfies ClientMessage)
+				)
+			}
+		}, 5000)
 
 		return () => clearInterval(interval)
 	}, [websocket])
@@ -121,19 +146,6 @@ export default function useRoom({
 		() => roomState.users.filter((u) => u.id !== websocket.id && u.joined),
 		[roomState.users, websocket.id]
 	)
-
-	const sendChatMessage = (message: string) => {
-		const trimmed = message.trim()
-
-		if (!trimmed || trimmed.length > 2000) return
-
-		websocket.send(
-			JSON.stringify({
-				type: 'roomChatMessage',
-				message: trimmed,
-			} satisfies ClientMessage)
-		)
-	}
 
 	return {
 		identity,
