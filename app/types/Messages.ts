@@ -44,6 +44,14 @@ export type ServerMessage =
 			from: string
 			message: string
 	  }
+	| 
+
+      {
+            type: 'roomChatMessage'
+            from: string
+            message: string
+            timestamp: number
+       }
 	| {
 			type: 'muteMic'
 	  }
@@ -69,6 +77,11 @@ export type ClientMessage =
 			to: string
 			message: string
 	  }
+	| {
+            type: 'roomChatMessage'
+            message: string
+      }
+	
 	| {
 			type: 'muteUser'
 			id: string
