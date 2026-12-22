@@ -335,7 +335,23 @@ export class ChatRoom extends Server<Env> {
 					console.warn(
 						`User with id "${to}" not found, cannot send DM from "${fromUser!.name}"`
 					)
-					break
+					
+      					case 'roomChatMessage': {
+    					const fromUser = await this.ctx.storage.get<User>(
+        				`session-${connection.id}`
+    				)
+
+    					if (!fromUser) break
+
+				    await this.broadcastMessage({
+				        type: 'roomChatMessage',
+				        from: fromUser.name,
+				        message: data.message,
+				        timestamp: Date.now(),
+				    })
+
+    					break
+				
 				}
 				case 'muteUser': {
 					const user = await this.ctx.storage.get<User>(
