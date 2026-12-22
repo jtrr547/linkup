@@ -1,8 +1,15 @@
+
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ClientMessage, RoomState, ServerMessage } from '~/types/Messages'
 
 import usePartySocket from 'partysocket/react'
 import type { UserMedia } from './useUserMedia'
+
+export type ChatMessage = {
+	from: string
+	message: string
+	timestamp: number
+}
 
 export default function useRoom({
 	roomName,
@@ -16,6 +23,8 @@ export default function useRoom({
 		ai: { enabled: false },
 	})
 
+	const [chatMessages, setChatMessages] = useState<ChatMessage[]>([])
+
 	const userLeftFunctionRef = useRef(() => {})
 
 	useEffect(() => {
@@ -27,26 +36,49 @@ export default function useRoom({
 		room: roomName,
 		onMessage: (e) => {
 			const message = JSON.parse(e.data) as ServerMessage
+
 			switch (message.type) {
 				case 'roomState':
 					// prevent updating state if nothing has changed
-					if (JSON.stringify(message.state) === JSON.stringify(roomState)) break
-					setRoomState(message.state)
+					setRoomState((previous) => {
+						if (
+							JSON.stringify(message.state) === JSON.stringify(previous)
+						) {
+							return previous
+						}
+						return message.state
+					})
 					break
+
 				case 'error':
 					console.error('Received error message from WebSocket')
 					console.error(message.error)
 					break
+
 				case 'directMessage':
 					break
+
+				case 'roomChatMessage':
+					setChatMessages((previous) => [
+						...previous,
+						{
+							from: message.from,
+							message: message.message,
+							timestamp: message.timestamp,
+						},
+					])
+					break
+
 				case 'muteMic':
 					userMedia.turnMicOff()
 					break
+
 				case 'partyserver-pong':
 				case 'e2eeMlsMessage':
 				case 'userLeftNotification':
 					// do nothing
 					break
+
 				default:
 					message satisfies never
 					break
@@ -61,7 +93,9 @@ export default function useRoom({
 		function onBeforeUnload() {
 			userLeftFunctionRef.current()
 		}
+
 		window.addEventListener('beforeunload', onBeforeUnload)
+
 		return () => {
 			window.removeEventListener('beforeunload', onBeforeUnload)
 		}
@@ -88,5 +122,25 @@ export default function useRoom({
 		[roomState.users, websocket.id]
 	)
 
-	return { identity, otherUsers, websocket, roomState }
+	const sendChatMessage = (message: string) => {
+		const trimmed = message.trim()
+
+		if (!trimmed || trimmed.length > 2000) return
+
+		websocket.send(
+			JSON.stringify({
+				type: 'roomChatMessage',
+				message: trimmed,
+			} satisfies ClientMessage)
+		)
+	}
+
+	return {
+		identity,
+		otherUsers,
+		websocket,
+		roomState,
+		chatMessages,
+		sendChatMessage,
+	}
 }
