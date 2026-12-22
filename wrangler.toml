@@ -1,3 +1,31 @@
+
+name = "linkup"
+compatibility_date = "2024-10-07"
+main = "./build/index.js"
+compatibility_flags = ["nodejs_compat"]
+
+[site]
+  bucket = "./public"
+
+[vars]
+CALLS_APP_ID = "YOUR_CALLS_SFU_APP_ID_HERE"
+
+# Optional vars
+# OPENAI_MODEL_ENDPOINT = ""
+
+[[durable_objects.bindings]]
+name = "rooms"
+class_name = "ChatRoom"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["ChatRoom"]
+
+# Required secrets:
+# CALLS_APP_SECRET
+#
+# Optional:
+# OPENAI_API_TOKEN
 name = "linkup"
 # https://developers.cloudflare.com/workers/platform/compatibility-dates
 compatibility_date = "2024-10-07"
