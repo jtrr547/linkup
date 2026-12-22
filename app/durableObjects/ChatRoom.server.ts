@@ -1,3 +1,4 @@
+
 import type { Env } from '~/types/Env'
 import type { ClientMessage, ServerMessage, User } from '~/types/Messages'
 import { assertError } from '~/utils/assertError'
@@ -39,15 +40,12 @@ export class ChatRoom extends Server<Env> {
 	env: Env
 	db: DrizzleD1Database<Record<string, never>> | null
 
-	// static options = { hibernate: true }
-
 	constructor(ctx: DurableObjectState, env: Env) {
 		super(ctx, env)
 		this.env = env
 		this.db = getDb(this)
 	}
 
-	// a small typesafe wrapper around connection.send
 	sendMessage<M extends ServerMessage>(connection: Connection, message: M) {
 		connection.send(JSON.stringify(message))
 	}
@@ -56,22 +54,13 @@ export class ChatRoom extends Server<Env> {
 		const meetingId = await this.getMeetingId()
 		log({ eventName: 'onStart', meetingId })
 		this.db = getDb(this)
-		// TODO: make this a part of partyserver
-		// this.ctx.setWebSocketAutoResponse(
-		// 	new WebSocketRequestResponsePair(
-		// 		JSON.stringify({ type: 'partyserver-ping' }),
-		// 		JSON.stringify({ type: 'partyserver-pong' })
-		// 	)
-		// )
 	}
 
 	async onConnect(
 		connection: Connection<User>,
 		ctx: ConnectionContext
 	): Promise<void> {
-		// let's start the periodic alarm if it's not already started
 		if (!(await this.ctx.storage.getAlarm())) {
-			// start the alarm to broadcast state every 30 seconds
 			this.ctx.storage.setAlarm(Date.now() + alarmInterval)
 		}
 
@@ -80,6 +69,7 @@ export class ChatRoom extends Server<Env> {
 
 		let user = await this.ctx.storage.get<User>(`session-${connection.id}`)
 		const foundInStorage = user !== undefined
+
 		if (!foundInStorage) {
 			user = {
 				id: connection.id,
@@ -96,11 +86,11 @@ export class ChatRoom extends Server<Env> {
 			}
 		}
 
-		// store the user's data in storage
 		await this.ctx.storage.put(`session-${connection.id}`, user)
 		await this.ctx.storage.put(`heartbeat-${connection.id}`, Date.now())
 		await this.trackPeakUserCount()
 		await this.broadcastRoomState()
+
 		const meetingId = await this.getMeetingId()
 		log({
 			eventName: 'onConnect',
@@ -115,9 +105,12 @@ export class ChatRoom extends Server<Env> {
 		const meeting = meetingId
 			? await this.getMeeting(meetingId)
 			: await this.createMeeting()
+
 		await this.cleanupOldConnections()
+
 		if (this.db) {
 			if (!meeting) return
+
 			if (meeting.ended !== null) {
 				await this.db
 					.update(Meetings)
@@ -127,15 +120,15 @@ export class ChatRoom extends Server<Env> {
 
 			const previousCount = meeting.peakUserCount
 			const userCount = (await this.getUsers()).size
+
 			if (userCount > previousCount) {
 				await this.db
 					.update(Meetings)
-					.set({
-						peakUserCount: userCount,
-					})
+					.set({ peakUserCount: userCount })
 					.where(eq(Meetings.id, meeting.id))
 			}
 		}
+
 		return meetingId
 	}
 
@@ -147,6 +140,7 @@ export class ChatRoom extends Server<Env> {
 		const meetingId = crypto.randomUUID()
 		await this.ctx.storage.put('meetingId', meetingId)
 		log({ eventName: 'startingMeeting', meetingId })
+
 		if (this.db) {
 			return this.db
 				.insert(Meetings)
@@ -161,6 +155,7 @@ export class ChatRoom extends Server<Env> {
 
 	async getMeeting(meetingId: string) {
 		if (!this.db) return null
+
 		const [meeting] = await this.db
 			.select()
 			.from(Meetings)
@@ -194,7 +189,6 @@ export class ChatRoom extends Server<Env> {
 		}
 
 		if (didSomeoneQuit) {
-			// broadcast again to remove the user who quit
 			await this.broadcastRoomState()
 		}
 	}
@@ -207,6 +201,7 @@ export class ChatRoom extends Server<Env> {
 			(await this.ctx.storage.get<string>('ai:sessionId')) ?? undefined
 		const aiAudioTrack =
 			(await this.ctx.storage.get<string>('ai:trackName')) ?? undefined
+
 		const roomState = {
 			type: 'roomState',
 			state: {
@@ -244,6 +239,7 @@ export class ChatRoom extends Server<Env> {
 				],
 			},
 		} satisfies ServerMessage
+
 		return this.broadcastMessage(roomState)
 	}
 
@@ -254,6 +250,7 @@ export class ChatRoom extends Server<Env> {
 		wasClean: boolean
 	) {
 		const meetingId = await this.getMeetingId()
+
 		log({
 			eventName: 'onClose',
 			meetingId,
@@ -270,6 +267,7 @@ export class ChatRoom extends Server<Env> {
 	): Promise<void> {
 		try {
 			const meetingId = await this.getMeetingId()
+
 			if (typeof message !== 'string') {
 				console.warn('Received non-string message')
 				return
@@ -281,6 +279,7 @@ export class ChatRoom extends Server<Env> {
 				case 'userLeft': {
 					connection.close(1000, 'User left')
 					this.userLeftNotification(connection.id)
+
 					await this.ctx.storage
 						.delete(`session-${connection.id}`)
 						.catch(() => {
@@ -288,6 +287,7 @@ export class ChatRoom extends Server<Env> {
 								`Failed to delete session session-${connection.id} on userLeft`
 							)
 						})
+
 					await this.ctx.storage
 						.delete(`heartbeat-${connection.id}`)
 						.catch(() => {
@@ -295,18 +295,22 @@ export class ChatRoom extends Server<Env> {
 								`Failed to delete session session-heartbeat-${connection.id} on userLeft`
 							)
 						})
+
 					log({ eventName: 'userLeft', meetingId, connectionId: connection.id })
 
 					await this.broadcastRoomState()
 					break
 				}
+
 				case 'userUpdate': {
-					this.ctx.storage.put(`session-${connection.id}`, data.user)
+					await this.ctx.storage.put(`session-${connection.id}`, data.user)
 					await this.broadcastRoomState()
 					break
 				}
+
 				case 'callsApiHistoryEntry': {
 					const { entry, sessionId } = data
+
 					log({
 						eventName: 'clientNegotiationRecord',
 						connectionId: connection.id,
@@ -316,60 +320,67 @@ export class ChatRoom extends Server<Env> {
 					})
 					break
 				}
+
 				case 'directMessage': {
 					const { to, message } = data
 					const fromUser = await this.ctx.storage.get<User>(
 						`session-${connection.id}`
 					)
 
+					if (!fromUser) break
+
 					for (const otherConnection of this.getConnections<User>()) {
 						if (otherConnection.id === to) {
 							this.sendMessage(otherConnection, {
 								type: 'directMessage',
-								from: fromUser!.name,
+								from: fromUser.name,
 								message,
 							})
 							break
 						}
 					}
-					console.warn(
-						`User with id "${to}" not found, cannot send DM from "${fromUser!.name}"`
-					)
-					
-      					case 'roomChatMessage': {
-    					const fromUser = await this.ctx.storage.get<User>(
-        				`session-${connection.id}`
-    				)
-
-    					if (!fromUser) break
-
-				    await this.broadcastMessage({
-				        type: 'roomChatMessage',
-				        from: fromUser.name,
-				        message: data.message,
-				        timestamp: Date.now(),
-				    })
-
-    					break
-				
+					break
 				}
+
+				case 'roomChatMessage': {
+					const fromUser = await this.ctx.storage.get<User>(
+						`session-${connection.id}`
+					)
+
+					if (!fromUser) break
+
+					await this.broadcastMessage({
+						type: 'roomChatMessage',
+						from: fromUser.name,
+						message: data.message,
+						timestamp: Date.now(),
+					})
+					break
+				}
+
 				case 'muteUser': {
 					const user = await this.ctx.storage.get<User>(
 						`session-${connection.id}`
 					)
+
 					let mutedUser = false
+
 					for (const otherConnection of this.getConnections<User>()) {
 						if (otherConnection.id === data.id) {
 							const otherUser = await this.ctx.storage.get<User>(
 								`session-${data.id}`
 							)
+
+							if (!otherUser) break
+
 							await this.ctx.storage.put(`session-${data.id}`, {
-								...otherUser!,
+								...otherUser,
 								tracks: {
-									...otherUser!.tracks,
+									...otherUser.tracks,
 									audioEnabled: false,
 								},
 							})
+
 							this.sendMessage(otherConnection, {
 								type: 'muteMic',
 							})
@@ -379,52 +390,51 @@ export class ChatRoom extends Server<Env> {
 							break
 						}
 					}
+
 					if (!mutedUser) {
 						console.warn(
-							`User with id "${data.id}" not found, cannot mute user from "${user!.name}"`
+							`User with id "${data.id}" not found, cannot mute user from "${user?.name}"`
 						)
 					}
 					break
 				}
 
 				case 'partyserver-ping': {
-					// do nothing, this should never be received
 					console.warn(
 						"Received partyserver-ping from client. You shouldn't be seeing this message. Did you forget to enable hibernation?"
 					)
 					break
 				}
+
 				case 'e2eeMlsMessage': {
-					// forward as-is
 					this.broadcastMessage(data, connection)
 					break
 				}
+
 				case 'heartbeat': {
 					await this.ctx.storage.put(`heartbeat-${connection.id}`, Date.now())
 					break
 				}
+
 				case 'disableAi': {
 					await this.ctx.storage
-						.list({
-							prefix: 'ai:',
-						})
+						.list({ prefix: 'ai:' })
 						.then((map) => {
 							for (const key of map.keys()) {
 								this.ctx.storage.delete(key)
 							}
 						})
-					this.broadcastRoomState()
 
+					this.broadcastRoomState()
 					break
 				}
+
 				case 'enableAi': {
 					await this.ctx.storage.put('ai:connectionPending', true)
 					await this.ctx.storage.delete('ai:error')
 					this.broadcastRoomState()
 
 					try {
-						// This session establishes a PeerConnection between Calls and OpenAI.
-						// CallsNewSession thirdparty parameter must be true to be able to connect to an external WebRTC server
 						const openAiSession = await CallsNewSession(
 							this.env.CALLS_APP_ID,
 							this.env.CALLS_APP_SECRET,
@@ -432,19 +442,18 @@ export class ChatRoom extends Server<Env> {
 							await this.getMeetingId(),
 							true
 						)
+
 						const openAiTracksResponse = await openAiSession.NewTracks({
-							// No offer is provided so Calls will generate one for us
 							tracks: [
 								{
 									location: 'local',
 									trackName: 'ai-generated-voice',
-									// Let it know a sendrecv transceiver is wanted to receive this track instead of a recvonly one
 									bidirectionalMediaStream: true,
-									// Needed to create an appropriate response
 									kind: 'audio',
 								},
 							],
 						})
+
 						checkNewTracksResponse(openAiTracksResponse, true)
 
 						invariant(this.env.OPENAI_MODEL_ENDPOINT)
@@ -452,19 +461,15 @@ export class ChatRoom extends Server<Env> {
 
 						const params = new URLSearchParams()
 						const { voice, instructions } = data
-						if (voice) {
-							params.set('voice', voice)
-						}
-						if (instructions) {
-							params.set('instructions', instructions)
-						}
+
+						if (voice) params.set('voice', voice)
+						if (instructions) params.set('instructions', instructions)
 
 						params.set(
 							'model',
 							this.env.OPENAI_MODEL_ID || defaultOpenAIModelID
 						)
 
-						// The Calls's offer is sent to OpenAI
 						const openaiAnswer = await requestOpenAIService(
 							openAiTracksResponse.sessionDescription ||
 								({} as SessionDescription),
@@ -475,12 +480,11 @@ export class ChatRoom extends Server<Env> {
 
 						console.log('OpenAI answer', openaiAnswer)
 
-						// And the negotiation is completed by setting the answer from OpenAI
 						const renegotiationResponse =
 							await openAiSession.Renegotiate(openaiAnswer)
+
 						console.log('renegotiationResponse', renegotiationResponse)
 
-						console.log('set ai:sessionId', openAiSession.sessionId)
 						await this.ctx.storage.put('ai:sessionId', openAiSession.sessionId)
 						await this.ctx.storage.put(
 							'ai:trackName',
@@ -488,35 +492,41 @@ export class ChatRoom extends Server<Env> {
 						)
 						await this.ctx.storage.put('ai:enabled', true)
 						await this.ctx.storage.put('ai:connectionPending', false)
-						this.broadcastRoomState()
 
+						this.broadcastRoomState()
 						break
 					} catch (error) {
 						console.error(error)
+
 						await this.ctx.storage.put('ai:connectionPending', false)
 						await this.ctx.storage.put(
 							'ai:error',
 							'Error establishing connection with AI'
 						)
+
 						this.broadcastRoomState()
 						break
 					}
 				}
+
 				case 'requestAiControl': {
 					const userControllingPending = await this.ctx.storage.get<string>(
 						'ai:userControlling:pending'
 					)
-					if (userControllingPending) {
-						break
-					}
+
+					if (userControllingPending) break
+
 					await this.ctx.storage.put(
 						'ai:userControlling:pending',
 						connection.id
 					)
+
 					try {
 						const aiSessionId =
 							await this.ctx.storage.get<string>('ai:sessionId')
+
 						invariant(aiSessionId)
+
 						const openAiSession = new CallsSession(
 							aiSessionId,
 							{
@@ -528,23 +538,17 @@ export class ChatRoom extends Server<Env> {
 
 						const { track } = data
 
-						console.log('starting exchangeStepTwo, pulling', {
-							session: track.sessionId,
-							trackName: track.trackName,
-						})
 						const exchangeStepTwo = await openAiSession.NewTracks({
 							tracks: [
 								{
 									location: 'remote',
 									sessionId: track.sessionId,
 									trackName: track.trackName,
-									// Let Calls to find out the actual mid value
 									mid: `#ai-generated-voice`,
 								},
 							],
 						})
 
-						console.log('exchangeStepTwo result', exchangeStepTwo)
 						checkNewTracksResponse(exchangeStepTwo)
 
 						await this.ctx.storage.put('ai:userControlling', connection.id)
@@ -554,12 +558,14 @@ export class ChatRoom extends Server<Env> {
 					}
 					break
 				}
+
 				case 'relenquishAiControl': {
 					await this.ctx.storage.delete('ai:userControlling:pending')
-					this.ctx.storage.delete('ai:userControlling')
+					await this.ctx.storage.delete('ai:userControlling')
 					this.broadcastRoomState()
 					break
 				}
+
 				default: {
 					assertNever(data)
 					break
@@ -567,16 +573,16 @@ export class ChatRoom extends Server<Env> {
 			}
 		} catch (error) {
 			const meetingId = await this.getMeetingId()
+
 			log({
 				eventName: 'errorHandlingMessage',
 				meetingId,
 				connectionId: connection.id,
 				error,
 			})
+
 			assertError(error)
-			// TODO: should this even be here?
-			// Report any exceptions directly back to the client. As with our handleErrors() this
-			// probably isn't what you'd want to do in production, but it's convenient when testing.
+
 			this.sendMessage(connection, {
 				type: 'error',
 				error: error.stack,
@@ -589,6 +595,7 @@ export class ChatRoom extends Server<Env> {
 			eventName: 'onErrorHandler',
 			error,
 		})
+
 		return this.getMeetingId().then((meetingId) => {
 			log({
 				eventName: 'onErrorHandlerDetails',
@@ -608,8 +615,8 @@ export class ChatRoom extends Server<Env> {
 
 	async endMeeting(meetingId: string) {
 		log({ eventName: 'endingMeeting', meetingId })
+
 		if (this.db) {
-			// stamp meeting as ended
 			await this.db
 				.update(Meetings)
 				.set({
@@ -617,6 +624,7 @@ export class ChatRoom extends Server<Env> {
 				})
 				.where(eq(Meetings.id, meetingId))
 		}
+
 		await this.ctx.storage.deleteAll()
 	}
 
@@ -629,7 +637,9 @@ export class ChatRoom extends Server<Env> {
 
 	async cleanupOldConnections() {
 		const meetingId = await this.getMeetingId()
+
 		if (!meetingId) log({ eventName: 'meetingIdNotFoundInCleanup' })
+
 		const now = Date.now()
 		const users = await this.getUsers()
 		let removedUsers = 0
@@ -640,9 +650,11 @@ export class ChatRoom extends Server<Env> {
 			const heartbeat = await this.ctx.storage.get<number>(
 				`heartbeat-${connectionId}`
 			)
+
 			if (heartbeat === undefined || heartbeat + alarmInterval < now) {
 				this.userLeftNotification(connectionId)
 				removedUsers++
+
 				await this.ctx.storage.delete(key).catch(() => {
 					console.warn(
 						`Failed to delete session ${key} in cleanupOldConnections`
@@ -650,9 +662,9 @@ export class ChatRoom extends Server<Env> {
 				})
 
 				const connection = connections.find((c) => c.id === connectionId)
-				if (connection) {
-					connection.close(1011)
-				}
+
+				if (connection) connection.close(1011)
+
 				log({ eventName: 'userTimedOut', connectionId: user.id, meetingId })
 			}
 		}
@@ -660,7 +672,7 @@ export class ChatRoom extends Server<Env> {
 		const activeUserCount = (await this.getUsers()).size
 
 		if (meetingId && activeUserCount === 0) {
-			this.endMeeting(meetingId)
+			await this.endMeeting(meetingId)
 		} else if (removedUsers > 0) {
 			this.broadcastRoomState()
 		}
@@ -671,8 +683,10 @@ export class ChatRoom extends Server<Env> {
 	async alarm(): Promise<void> {
 		const meetingId = await this.getMeetingId()
 		log({ eventName: 'alarm', meetingId })
+
 		const activeUserCount = await this.cleanupOldConnections()
 		await this.broadcastRoomState()
+
 		if (activeUserCount !== 0) {
 			this.ctx.storage.setAlarm(Date.now() + alarmInterval)
 		}
