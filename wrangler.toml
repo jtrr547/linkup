@@ -21,3 +21,8 @@ class_name = "ChatRoom"
 tag = "v1"
 new_sqlite_classes = ["ChatRoom"]
 
+[observability.logs]
+enabled = false
+invocation_logs = true
+
+
